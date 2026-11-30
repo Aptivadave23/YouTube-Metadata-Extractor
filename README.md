@@ -153,13 +153,16 @@ setx YOUTUBE_API_KEY "your-api-key-here"
 ### `yt-dlp` considerations
 
 - `yt-dlp` must be installed separately unless the project later bundles it.
-- The current code starts `yt-dlp` by name, so it must be resolvable on `PATH` or transcript extraction will fail.
+- The app selects the first `yt-dlp` found on `PATH`, so put the intended installation first if you have more than one.
 - On Windows, the executable may be `yt-dlp.exe`, but it still needs to be reachable from `PATH`.
 - Transcript availability is not guaranteed for every video. It depends on caption availability and YouTube behavior at runtime.
+- The app first requests original English automatic captions, then falls back to English automatic captions and manually authored English captions when needed.
+- If YouTube returns HTTP 429 for captions, set `YTMD_COOKIES_FROM_BROWSER` to a browser profile that is signed in and has recently opened the video. For example, on macOS: `export YTMD_COOKIES_FROM_BROWSER=safari`.
+- Keep yt-dlp current and install the ffmpeg binary with your platform package manager when you also download or merge media. The app passes `--no-update` because updating a package-managed executable during every extraction is undesirable.
 
 ### Certificates and network behavior
 
-- The current transcript flow runs `yt-dlp` with browser impersonation enabled.
+- The transcript flow does not enable browser impersonation by default.
 - Some VPNs, proxies, corporate endpoint tools, or TLS-inspecting networks can cause certificate validation or connection failures in that flow.
 - Insecure certificate bypasses should be treated as local troubleshooting only, not as the recommended default operating mode.
 - If you are behind a TLS-inspecting proxy, the correct long-term fix is to configure the OS trust store or CA bundle properly.

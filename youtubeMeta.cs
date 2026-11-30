@@ -34,8 +34,9 @@ public class YouTubeMetadata
         string OutputDirectory,
         string Language = "en",
         bool WriteAutoSubs = true,
-        bool UseImpersonation = true,
-        bool AllowInsecureSsl = false
+        bool UseImpersonation = false,
+        bool AllowInsecureSsl = false,
+        string? CookiesFromBrowser = null
     );
 
     public static async Task<YouTubeMetadata> GetYouTubeMetadataAsync(string videoUrl)
@@ -87,12 +88,27 @@ public class YouTubeMetadata
              var options = new YtDlpOptions(
                 VideoUrl: $"https://www.youtube.com/watch?v={video.Id}",
                 OutputDirectory: workDir,
-                AllowInsecureSsl: true
+                Language: "en-orig",
+                CookiesFromBrowser: Environment.GetEnvironmentVariable("YTMD_COOKIES_FROM_BROWSER")
             );
 
             var startInfo = BuildYtDlpProcessStartInfo(options);
 
             vttFile = await RunTDlpAndReadTranscriptAsync(startInfo, workDir);
+
+            if (vttFile is null)
+            {
+                vttFile = await RunTDlpAndReadTranscriptAsync(
+                    BuildYtDlpProcessStartInfo(options with { Language = "en" }),
+                    workDir);
+            }
+
+            if (vttFile is null)
+            {
+                vttFile = await RunTDlpAndReadTranscriptAsync(
+                    BuildYtDlpProcessStartInfo(options with { Language = "en", WriteAutoSubs = false }),
+                    workDir);
+            }
 
             string? transcript = null;
 
@@ -116,11 +132,6 @@ public class YouTubeMetadata
                 VideoUrl = $"https://www.youtube.com/watch?v={video.Id}",
                 Transcript = transcript
             };
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Error extracting metadata: {ex.Message}");
-            throw;
         }
         finally
         {
@@ -189,7 +200,12 @@ public class YouTubeMetadata
     var args = new List<string>
     {
         "--no-playlist",
-        "--skip-download"
+        "--skip-download",
+        "--no-update",
+        "--compat-options", "no-certifi",
+        "--retries", "3",
+        "--extractor-retries", "3",
+        "--retry-sleep", "http:exp=1:20"
     };
 
     args.Add(options.WriteAutoSubs ? "--write-auto-subs" : "--write-subs");
@@ -217,6 +233,12 @@ public class YouTubeMetadata
         args.Add("--no-check-certificates");
     }
 
+    if (!string.IsNullOrWhiteSpace(options.CookiesFromBrowser))
+    {
+        args.Add("--cookies-from-browser");
+        args.Add(options.CookiesFromBrowser);
+    }
+
     args.Add("-o");
     args.Add(Path.Combine(options.OutputDirectory, "%(id)s.%(ext)s"));
 
@@ -229,7 +251,10 @@ public class YouTubeMetadata
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = "yt-dlp",
+            FileName = (Environment.GetEnvironmentVariable("PATH") ?? "")
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Select(directory => Path.GetFullPath(Path.Combine(directory, OperatingSystem.IsWindows() ? "yt-dlp.exe" : "yt-dlp")))
+                .FirstOrDefault(File.Exists) ?? "yt-dlp",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -260,6 +285,29 @@ public class YouTubeMetadata
 
         if (process.ExitCode != 0)
         {
+            if (stderr.Contains("curl: (60)", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("certificate problem", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("CertificateVerifyError", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine(
+                    "Warning: yt-dlp could not verify the TLS certificate while fetching subtitles. " +
+                    "Transcript will be unavailable; trust the network's CA to restore transcript extraction.");
+                return null;
+            }
+
+            // Caption absence and YouTube's subtitle-endpoint rate limiting
+            // should not prevent metadata extraction. The caller can then
+            // generate the markdown file without a transcript.
+            if (stderr.Contains("HTTP Error 429", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("requested format not available", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("video doesn't have subtitles", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("video has no subtitles", StringComparison.OrdinalIgnoreCase) ||
+                stderr.Contains("no subtitles", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine($"Warning: transcript unavailable from yt-dlp.{Environment.NewLine}{stderr}");
+                return null;
+            }
+
             throw new InvalidOperationException(
                 $"yt-dlp failed with exit code {process.ExitCode}.{Environment.NewLine}{stderr}"
             );
