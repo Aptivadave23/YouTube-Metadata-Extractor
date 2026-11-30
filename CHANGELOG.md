@@ -1,3 +1,9 @@
+## [0.2.1](https://github.com/Aptivadave23/YouTube-Metadata-Extractor/compare/v0.2.0...v0.2.1) (2026-11-30)
+
+### Bug Fixes
+
+* restore YouTube transcript extraction ([8863d29](https://github.com/Aptivadave23/YouTube-Metadata-Extractor/commit/8863d2969aebff9290b5543466569dfc7cf554b8))
+
 # [0.2.0](https://github.com/Aptivadave23/YouTube-Metadata-Extractor/compare/v0.1.2...v0.2.0) (2026-06-14)
 
 
